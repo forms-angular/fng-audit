@@ -654,6 +654,61 @@ describe('Mongoose Plugin', function () {
 
     });
 
+    describe('stripped fields during unpatch', function () {
+
+        const StripSchema = new mongoose.Schema({
+            name: String,
+            nested: {
+                note: String,
+                counts: [{ workerId: String, awareOfCareplansUpTo: Date }]
+            }
+        });
+        StripSchema.plugin(fngAudit.plugin, { strip: ['nested.counts'] });
+        const StripTest: any = mongoose.model('striptest', StripSchema);
+
+        beforeEach(async function () {
+            await Promise.all([StripTest.deleteMany({}), fngAudit.Audit.deleteMany({ c: 'striptest' })]);
+        });
+
+        it('ignores stripped paths in historical audit records when unpatching', async function () {
+            const doc = await StripTest.create({
+                name: 'v1',
+                nested: { note: 'after', counts: [] }
+            });
+            // Simulate historical audit entries written before nested.counts was stripped,
+            // including an out-of-bounds array index delta that would otherwise throw on unpatch.
+            await fngAudit.Audit.create([
+                {
+                    c: 'striptest',
+                    cId: doc._id,
+                    ver: 1,
+                    chg: {
+                        nested: {
+                            note: ['before', 'after'],
+                            counts: { '33': { awareOfCareplansUpTo: ['2023-02-25T00:00:00.000Z'] }, _t: 'a' }
+                        }
+                    }
+                },
+                {
+                    c: 'striptest',
+                    cId: doc._id,
+                    ver: 2,
+                    chg: {
+                        nested: {
+                            counts: { '33': { awareOfCareplansUpTo: ['2023-02-25T00:00:00.000Z'] }, _t: 'a' }
+                        }
+                    }
+                }
+            ]);
+
+            const obj: any = await new Promise((resolve, reject) => {
+                fngAudit.getVersion(StripTest, doc._id.toString(), '1', false, 'bail', (err: any, res: any) => err ? reject(err) : resolve(res));
+            });
+            assert.equal(obj.nested.note, 'before');
+        });
+
+    });
+
 });
 
 describe('describeChanges', function () {

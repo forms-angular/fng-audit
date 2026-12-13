@@ -1116,6 +1116,80 @@ describe('Mongoose Plugin', function () {
             });
         });
     });
+    describe('stripped fields during unpatch', function () {
+        var StripSchema = new mongoose.Schema({
+            name: String,
+            nested: {
+                note: String,
+                counts: [{ workerId: String, awareOfCareplansUpTo: Date }]
+            }
+        });
+        StripSchema.plugin(fngAudit.plugin, { strip: ['nested.counts'] });
+        var StripTest = mongoose.model('striptest', StripSchema);
+        beforeEach(function () {
+            return __awaiter(this, void 0, void 0, function () {
+                return __generator(this, function (_a) {
+                    switch (_a.label) {
+                        case 0: return [4 /*yield*/, Promise.all([StripTest.deleteMany({}), fngAudit.Audit.deleteMany({ c: 'striptest' })])];
+                        case 1:
+                            _a.sent();
+                            return [2 /*return*/];
+                    }
+                });
+            });
+        });
+        it('ignores stripped paths in historical audit records when unpatching', function () {
+            return __awaiter(this, void 0, void 0, function () {
+                var doc, obj;
+                return __generator(this, function (_a) {
+                    switch (_a.label) {
+                        case 0: return [4 /*yield*/, StripTest.create({
+                                name: 'v1',
+                                nested: { note: 'after', counts: [] }
+                            })];
+                        case 1:
+                            doc = _a.sent();
+                            // Simulate historical audit entries written before nested.counts was stripped,
+                            // including an out-of-bounds array index delta that would otherwise throw on unpatch.
+                            return [4 /*yield*/, fngAudit.Audit.create([
+                                    {
+                                        c: 'striptest',
+                                        cId: doc._id,
+                                        ver: 1,
+                                        chg: {
+                                            nested: {
+                                                note: ['before', 'after'],
+                                                counts: { '33': { awareOfCareplansUpTo: ['2023-02-25T00:00:00.000Z'] }, _t: 'a' }
+                                            }
+                                        }
+                                    },
+                                    {
+                                        c: 'striptest',
+                                        cId: doc._id,
+                                        ver: 2,
+                                        chg: {
+                                            nested: {
+                                                counts: { '33': { awareOfCareplansUpTo: ['2023-02-25T00:00:00.000Z'] }, _t: 'a' }
+                                            }
+                                        }
+                                    }
+                                ])];
+                        case 2:
+                            // Simulate historical audit entries written before nested.counts was stripped,
+                            // including an out-of-bounds array index delta that would otherwise throw on unpatch.
+                            _a.sent();
+                            return [4 /*yield*/, new Promise(function (resolve, reject) {
+                                    fngAudit.getVersion(StripTest, doc._id.toString(), '1', false, 'bail', function (err, res) { return err ? reject(err) : resolve(res); });
+                                })];
+                        case 3:
+                            obj = _a.sent();
+                            assert.equal(obj.nested.note, 'before');
+                            return [2 /*return*/];
+                    }
+                });
+            });
+        });
+    });
 });
 describe('describeChanges', function () {
     var contactSchema = new mongoose.Schema({

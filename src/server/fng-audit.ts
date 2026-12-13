@@ -24,6 +24,7 @@ interface AuditPluginOptions {
 let mongooseInstance: Mongoose.Mongoose;
 let formsAngular: any;
 let auditOptions: AuditOptions = {};
+const schemaStripFields = new WeakMap<any, string[]>();
 export let Audit: any;
 
 export interface IAuditModel
@@ -157,6 +158,40 @@ function extractPossiblyNestedPath(tree: string[], obj: any): any {
 
 function stripAttribFromObject(attrib: string, obj: any) {
     stripPathFromObject(attrib.split('.'), obj);
+}
+
+// Removes a stripped path from a jsondiffpatch delta (e.g. historical audit records created before the field was
+// stripped), pruning any ancestor objects or array deltas left empty.
+function stripPathFromDelta(tree: string[], delta: any): void {
+    if (!delta || typeof delta !== 'object' || Array.isArray(delta)) {
+        return;
+    }
+    const [head, ...rest] = tree;
+    if (rest.length === 0) {
+        delete delta[head];
+    } else if (head in delta) {
+        const child = delta[head];
+        if (child && typeof child === 'object' && !Array.isArray(child)) {
+            stripPathFromDelta(rest, child);
+            const keys = Object.keys(child);
+            if (keys.length === 0 || (keys.length === 1 && keys[0] === '_t')) {
+                delete delta[head];
+            }
+        }
+    }
+    if (delta._t === 'a') {
+        for (const key of Object.keys(delta)) {
+            if (/^_?\d+$/.test(key)) {
+                const child = delta[key];
+                if (child && typeof child === 'object' && !Array.isArray(child)) {
+                    stripPathFromDelta(tree, child);
+                    if (Object.keys(child).length === 0) {
+                        delete delta[key];
+                    }
+                }
+            }
+        }
+    }
 }
 
 // Removes the path from obj, looking inside any arrays on the way, and coping with the shapes auditFromUpdate
@@ -436,9 +471,17 @@ function getRevision(model: any, id: any, revisionCrit: any, doCleaning: boolean
                     .sort("-ver")
                     .then((histories: any) => {
                         let object = latest ? latest.toObject() : { _id: new Mongoose.Types.ObjectId(id) };
+                        const stripFields = model.schema ? schemaStripFields.get(model.schema) : undefined;
                         async.each(histories, function (history: any, eachCallback: () => void) {
                             try {
-                                (<any>jsondiffpatch).unpatch(object, history.chg);
+                                let chg = history.chg;
+                                if (stripFields && chg) {
+                                    chg = cloneDeep(chg);
+                                    stripFields.forEach((attrib) => stripPathFromDelta(attrib.split('.'), chg));
+                                }
+                                if (chg && Object.keys(chg).length > 0) {
+                                    (<any>jsondiffpatch).unpatch(object, chg);
+                                }
                             } catch (e) {
                                 if (errorHandling === "bail") {
                                     return callback(new Error(`While unpatching ${model.modelName} ${id} version ${history.ver}: ${e.message}`), null);
@@ -723,6 +766,9 @@ export function plugin(schema: any, options: AuditPluginOptions) {
 
     options = options || {};
     options.strip = options.strip || [];
+    if (options.strip.length > 0) {
+        schemaStripFields.set(schema, options.strip);
+    }
 
     // Worked out on first use rather than now, so paths added to the schema after this plugin are included
     function getStrippedFields(collectionName: string) {
