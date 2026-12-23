@@ -351,7 +351,7 @@ describe('Mongoose Plugin', function () {
 
     });
 
-    describe('findByIdAndRemove', function () {
+    describe('findByIdAndDelete', function () {
 
         let orig: any;
 
@@ -361,7 +361,7 @@ describe('Mongoose Plugin', function () {
             let test: mongoose.Document[] = await Test.create([orig]);
             orig = test[0].toObject();
             delete orig.__v;
-            await Test.findByIdAndRemove(test[0]._id);
+            await Test.findByIdAndDelete(test[0]._id);
         });
 
         it('creates an audit record', async function () {
@@ -418,40 +418,45 @@ describe('Mongoose Plugin', function () {
         });
     });
 
-    describe('findOneAndDelete', function () {
+    describe('deleting a document', function () {
 
-        let orig: any;
-
-        before(async function () {
+        async function deletedWith(method: string) {
             await clearDownDB();
-            orig = { aString: 'Original', aNumber: 1 };
-            let test: mongoose.Document[] = await Test.create([orig]);
-            orig = test[0].toObject();
-            delete orig.__v;
-            await Test.findOneAndDelete({ aString: 'Original' });
+            const [doc]: any[] = await Test.create([{ aString: 'Original', aNumber: 1 }]);
+            await doc[method]();
+            assert.equal(await Test.countDocuments({}), 0, 'should have deleted the document');
+            return fngAudit.Audit.countDocuments({});
+        }
+
+        it('creates one audit record', async function () {
+            assert.equal(await deletedWith('deleteOne'), 1);
         });
 
-        it('creates an audit record', async function () {
-            let count = await fngAudit.Audit.countDocuments({});
-            assert.equal(count, 1);
+        it('creates no audit record when asked not to', async function () {
+            assert.equal(await deletedWith('deleteNoAudit'), 0);
         });
 
-        it('records changes in audit record', async function () {
-            let auditRecs: Array<any> = await fngAudit.Audit.find({ c: 'test', cId: orig._id });
-            assert.equal(auditRecs.length, 1);
-            assert.exists(auditRecs[0].chg);
+        it('still audits other deletions that are given the same options', async function () {
+            await clearDownDB();
+            const [first, second]: any[] = await Test.create([{ aString: 'First', aNumber: 1 }, { aString: 'Second', aNumber: 2 }]);
+            const options = {};
+            await first.deleteOne(options);
+            await Test.deleteOne({ _id: second._id }, options);
+            assert.equal(await Test.countDocuments({}), 0);
+            assert.equal(await fngAudit.Audit.countDocuments({}), 2);
         });
 
-        it('returns version 0', function (done) {
-            fngAudit.getVersion(Test, orig._id.toString(), '0', false, "bail", function (err: any, obj: any) {
-                assert.isNull(err);
-                assert.deepEqual(fngAudit.clean(JSON.parse(JSON.stringify(obj))), fngAudit.clean(JSON.parse(JSON.stringify(orig))));
-                done();
-            })
+        it('deletes the document when nothing waits for deleteNoAudit()', async function () {
+            await clearDownDB();
+            const [doc]: any[] = await Test.create([{ aString: 'Original', aNumber: 1 }]);
+            doc.deleteNoAudit();
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            assert.equal(await Test.countDocuments({}), 0);
         });
+
     });
 
-    describe('findOneAndRemove', function () {
+    describe('findOneAndDelete', function () {
 
         let orig: any;
 
@@ -461,7 +466,7 @@ describe('Mongoose Plugin', function () {
             let test: mongoose.Document[] = await Test.create([orig])
             orig = test[0].toObject();
             delete orig.__v;
-            await Test.findOneAndRemove({ aString: 'Original' });
+            await Test.findOneAndDelete({ aString: 'Original' });
         });
 
         it('creates an audit record', async function () {
@@ -494,7 +499,7 @@ describe('Mongoose Plugin', function () {
             let test: mongoose.Document[] = await Test.create([orig])
             orig = test[0].toObject();
             delete orig.__v;
-            await Test.findOneAndRemove({ aString: 'Original' });
+            await Test.findOneAndDelete({ aString: 'Original' });
         });
 
         it('creates an audit record', async function () {
@@ -526,7 +531,7 @@ describe('Mongoose Plugin', function () {
             orig = { aString: 'Original', aNumber: 1 };
             let test: mongoose.Document[] = await Test.create([orig])
             orig = test[0].toObject();
-            await Test.updateMany({ aString: 'New' });
+            await Test.updateMany({ aString: 'Original' }, { aString: 'New' });
         });
 
         it('creates an audit record', async function () {

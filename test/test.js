@@ -534,7 +534,7 @@ describe('Mongoose Plugin', function () {
             });
         });
     });
-    describe('findByIdAndRemove', function () {
+    describe('findByIdAndDelete', function () {
         var orig;
         before(function () {
             return __awaiter(this, void 0, void 0, function () {
@@ -550,7 +550,7 @@ describe('Mongoose Plugin', function () {
                             test = _a.sent();
                             orig = test[0].toObject();
                             delete orig.__v;
-                            return [4 /*yield*/, Test.findByIdAndRemove(test[0]._id)];
+                            return [4 /*yield*/, Test.findByIdAndDelete(test[0]._id)];
                         case 3:
                             _a.sent();
                             return [2 /*return*/];
@@ -656,6 +656,116 @@ describe('Mongoose Plugin', function () {
             });
         });
     });
+    describe('deleting a document', function () {
+        function deletedWith(method) {
+            return __awaiter(this, void 0, void 0, function () {
+                var doc, _a, _b;
+                return __generator(this, function (_c) {
+                    switch (_c.label) {
+                        case 0: return [4 /*yield*/, clearDownDB()];
+                        case 1:
+                            _c.sent();
+                            return [4 /*yield*/, Test.create([{ aString: 'Original', aNumber: 1 }])];
+                        case 2:
+                            doc = (_c.sent())[0];
+                            return [4 /*yield*/, doc[method]()];
+                        case 3:
+                            _c.sent();
+                            _b = (_a = assert).equal;
+                            return [4 /*yield*/, Test.countDocuments({})];
+                        case 4:
+                            _b.apply(_a, [_c.sent(), 0, 'should have deleted the document']);
+                            return [2 /*return*/, fngAudit.Audit.countDocuments({})];
+                    }
+                });
+            });
+        }
+        it('creates one audit record', function () {
+            return __awaiter(this, void 0, void 0, function () {
+                var _a, _b;
+                return __generator(this, function (_c) {
+                    switch (_c.label) {
+                        case 0:
+                            _b = (_a = assert).equal;
+                            return [4 /*yield*/, deletedWith('deleteOne')];
+                        case 1:
+                            _b.apply(_a, [_c.sent(), 1]);
+                            return [2 /*return*/];
+                    }
+                });
+            });
+        });
+        it('creates no audit record when asked not to', function () {
+            return __awaiter(this, void 0, void 0, function () {
+                var _a, _b;
+                return __generator(this, function (_c) {
+                    switch (_c.label) {
+                        case 0:
+                            _b = (_a = assert).equal;
+                            return [4 /*yield*/, deletedWith('deleteNoAudit')];
+                        case 1:
+                            _b.apply(_a, [_c.sent(), 0]);
+                            return [2 /*return*/];
+                    }
+                });
+            });
+        });
+        it('still audits other deletions that are given the same options', function () {
+            return __awaiter(this, void 0, void 0, function () {
+                var _a, first, second, options, _b, _c, _d, _e;
+                return __generator(this, function (_f) {
+                    switch (_f.label) {
+                        case 0: return [4 /*yield*/, clearDownDB()];
+                        case 1:
+                            _f.sent();
+                            return [4 /*yield*/, Test.create([{ aString: 'First', aNumber: 1 }, { aString: 'Second', aNumber: 2 }])];
+                        case 2:
+                            _a = _f.sent(), first = _a[0], second = _a[1];
+                            options = {};
+                            return [4 /*yield*/, first.deleteOne(options)];
+                        case 3:
+                            _f.sent();
+                            return [4 /*yield*/, Test.deleteOne({ _id: second._id }, options)];
+                        case 4:
+                            _f.sent();
+                            _c = (_b = assert).equal;
+                            return [4 /*yield*/, Test.countDocuments({})];
+                        case 5:
+                            _c.apply(_b, [_f.sent(), 0]);
+                            _e = (_d = assert).equal;
+                            return [4 /*yield*/, fngAudit.Audit.countDocuments({})];
+                        case 6:
+                            _e.apply(_d, [_f.sent(), 2]);
+                            return [2 /*return*/];
+                    }
+                });
+            });
+        });
+        it('deletes the document when nothing waits for deleteNoAudit()', function () {
+            return __awaiter(this, void 0, void 0, function () {
+                var doc, _a, _b;
+                return __generator(this, function (_c) {
+                    switch (_c.label) {
+                        case 0: return [4 /*yield*/, clearDownDB()];
+                        case 1:
+                            _c.sent();
+                            return [4 /*yield*/, Test.create([{ aString: 'Original', aNumber: 1 }])];
+                        case 2:
+                            doc = (_c.sent())[0];
+                            doc.deleteNoAudit();
+                            return [4 /*yield*/, new Promise(function (resolve) { return setTimeout(resolve, 200); })];
+                        case 3:
+                            _c.sent();
+                            _b = (_a = assert).equal;
+                            return [4 /*yield*/, Test.countDocuments({})];
+                        case 4:
+                            _b.apply(_a, [_c.sent(), 0]);
+                            return [2 /*return*/];
+                    }
+                });
+            });
+        });
+    });
     describe('findOneAndDelete', function () {
         var orig;
         before(function () {
@@ -717,67 +827,6 @@ describe('Mongoose Plugin', function () {
             });
         });
     });
-    describe('findOneAndRemove', function () {
-        var orig;
-        before(function () {
-            return __awaiter(this, void 0, void 0, function () {
-                var test;
-                return __generator(this, function (_a) {
-                    switch (_a.label) {
-                        case 0: return [4 /*yield*/, clearDownDB()];
-                        case 1:
-                            _a.sent();
-                            orig = { aString: 'Original', aNumber: 1 };
-                            return [4 /*yield*/, Test.create([orig])];
-                        case 2:
-                            test = _a.sent();
-                            orig = test[0].toObject();
-                            delete orig.__v;
-                            return [4 /*yield*/, Test.findOneAndRemove({ aString: 'Original' })];
-                        case 3:
-                            _a.sent();
-                            return [2 /*return*/];
-                    }
-                });
-            });
-        });
-        it('creates an audit record', function () {
-            return __awaiter(this, void 0, void 0, function () {
-                var count;
-                return __generator(this, function (_a) {
-                    switch (_a.label) {
-                        case 0: return [4 /*yield*/, fngAudit.Audit.countDocuments({})];
-                        case 1:
-                            count = _a.sent();
-                            assert.equal(count, 1);
-                            return [2 /*return*/];
-                    }
-                });
-            });
-        });
-        it('records changes in audit record', function () {
-            return __awaiter(this, void 0, void 0, function () {
-                var auditRecs;
-                return __generator(this, function (_a) {
-                    switch (_a.label) {
-                        case 0: return [4 /*yield*/, fngAudit.Audit.find({ c: 'test', cId: orig._id })];
-                        case 1:
-                            auditRecs = _a.sent();
-                            assert.equal(auditRecs.length, 1);
-                            assert.exists(auditRecs[0].chg);
-                            return [2 /*return*/];
-                    }
-                });
-            });
-        });
-        it('returns version 0', function (done) {
-            fngAudit.getVersion(Test, orig._id.toString(), '0', false, "bail", function (err, obj) {
-                assert.isNull(err);
-                assert.deepEqual(fngAudit.clean(JSON.parse(JSON.stringify(obj))), fngAudit.clean(JSON.parse(JSON.stringify(orig))));
-                done();
-            });
-        });
-    });
     describe('deleteMany', function () {
         var orig;
         before(function () {
@@ -794,7 +843,7 @@ describe('Mongoose Plugin', function () {
                             test = _a.sent();
                             orig = test[0].toObject();
                             delete orig.__v;
-                            return [4 /*yield*/, Test.findOneAndRemove({ aString: 'Original' })];
+                            return [4 /*yield*/, Test.findOneAndDelete({ aString: 'Original' })];
                         case 3:
                             _a.sent();
                             return [2 /*return*/];
@@ -854,7 +903,7 @@ describe('Mongoose Plugin', function () {
                         case 2:
                             test = _a.sent();
                             orig = test[0].toObject();
-                            return [4 /*yield*/, Test.updateMany({ aString: 'New' })];
+                            return [4 /*yield*/, Test.updateMany({ aString: 'Original' }, { aString: 'New' })];
                         case 3:
                             _a.sent();
                             return [2 /*return*/];

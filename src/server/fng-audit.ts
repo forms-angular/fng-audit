@@ -336,8 +336,13 @@ function isPlainObject(v: any): boolean {
     return v !== null && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date) && !(v as any)._bsontype;
 }
 
+// The type of an array's elements.  Mongoose 9 renamed caster to embeddedSchemaType.
+function embeddedTypeOf(schemaType: any): any {
+    return schemaType?.embeddedSchemaType ?? schemaType?.caster;
+}
+
 function refOf(schemaType: any): string | undefined {
-    const ref = schemaType?.options?.ref ?? schemaType?.caster?.options?.ref ?? schemaType?.options?.type?.[0]?.ref;
+    const ref = schemaType?.options?.ref ?? embeddedTypeOf(schemaType)?.options?.ref ?? schemaType?.options?.type?.[0]?.ref;
     return typeof ref === 'string' ? ref : undefined;
 }
 
@@ -419,7 +424,7 @@ export function describeChanges(schema: Mongoose.Schema | undefined, chg: any): 
             if (delta._t === 'a') {
                 if (isConcealed(schemaType)) { return; }
                 const itemSchema: Mongoose.Schema | undefined = schemaType?.schema;
-                const itemType = schemaType?.caster ?? schemaType;
+                const itemType = embeddedTypeOf(schemaType) ?? schemaType;
                 for (const key of Object.keys(delta)) {
                     if (key === '_t') { continue; }
                     const removed = key.startsWith('_');
@@ -762,6 +767,18 @@ export function getUpdatesSince(modelName: string, id: Mongoose.Types.ObjectId, 
     }
 }
 
+// Mongoose 9 no longer passes next() to pre hooks, and waits for the promise they return instead.  Earlier versions do
+// the same for a hook that is declared without parameters, so this works with all of them.
+const documentDeletions = new WeakSet<object>();
+
+function preHook(fn: (this: any, next: (err?: Error) => void, ...args: any[]) => void) {
+    return function (this: any, ...args: any[]): Promise<void> {
+        return new Promise((resolve, reject) => {
+            fn.call(this, (err?: Error) => err ? reject(err) : resolve(), ...args);
+        });
+    };
+}
+
 export function plugin(schema: any, options: AuditPluginOptions) {
 
     options = options || {};
@@ -781,7 +798,7 @@ export function plugin(schema: any, options: AuditPluginOptions) {
     /*
             Document middleware.  "this" is the document
      */
-    schema.pre("save", function (next: any) {
+    schema.pre("save", preHook(function (next) {
         function doTheCreate(theAuditRec: any) {
             Audit.create(theAuditRec)
                 .then(() => {
@@ -842,7 +859,7 @@ export function plugin(schema: any, options: AuditPluginOptions) {
                 next();
             }
         }
-    });
+    }));
 
     // prior to mongoose 7, pre("remove") was used to intercept deleted documents.  in mongoose 7, remove() no longer
     // exists, and instead, deleteOne() is used both to delete a document that has already been retrieved from the
@@ -851,7 +868,15 @@ export function plugin(schema: any, options: AuditPluginOptions) {
     // just the query conditions), we need to specify here whether we're dealing with the document case, the
     // query case, or both.
     // the document case is dealt with here, the query case, below (see schema.pre("deleteOne", ...) again, later)
-    schema.pre("deleteOne", { document: true, query: false }, function (next: any) {
+    schema.pre("deleteOne", { document: true, query: false }, preHook(function (next, _doc, deleteOptions) {
+        // Since mongoose 8, deleting a document also runs the query hooks.  They share these options, so leave a marker to
+        // stop the deletion being audited twice, or being audited in spite of _noAudit.  Each marker only counts once,
+        // because the caller might use the same options for something else.
+        if (deleteOptions && typeof deleteOptions === "object") {
+            const marker = {};
+            documentDeletions.add(marker);
+            deleteOptions._fngAuditDocumentDeletion = marker;
+        }
         if (this._noAudit || !Audit) {
             next()
         } else {
@@ -866,14 +891,16 @@ export function plugin(schema: any, options: AuditPluginOptions) {
                 next();
             }
         }
-    });
+    }));
 
     /*
             Query middleware.  "this" is the query
      */
     function doUpdateHandling() {
-        return function (next: any) {
-            if (this.options._noAudit || !Audit) {
+        return preHook(function (next) {
+            const marker = this.options._fngAuditDocumentDeletion;
+            const auditedAsDocument = !!marker && documentDeletions.delete(marker);
+            if (this.options._noAudit || auditedAsDocument || !Audit) {
                 next()
             } else {
                 try {
@@ -887,7 +914,7 @@ export function plugin(schema: any, options: AuditPluginOptions) {
                 }
 
             }
-        };
+        });
     }
 
     schema.methods.saveNoAudit = function <T extends Mongoose.Document & { _noAudit?: boolean }>(this: T, options?: Mongoose.SaveOptions): Promise<T> {
@@ -901,7 +928,8 @@ export function plugin(schema: any, options: AuditPluginOptions) {
     schema.methods.deleteNoAudit = function <T extends Mongoose.Document & { _noAudit?: boolean }>(this: T): Promise<T> {
         this._noAudit = true;
         if (this.deleteOne) {
-            return this.deleteOne();
+            // from mongoose 8 this returns a query, which would do nothing until something waited for it
+            return Promise.resolve(this.deleteOne() as any).then(() => this);
         } else if ((this as any).remove) {
             return (this as any).remove();
         } else {
